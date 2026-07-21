@@ -1,5 +1,7 @@
-serial_port: /dev/ttySERVO
+serial_port: /dev/ttyACM0
 baud_rate: 1000000
+
+imu_i2c_bus: 7
 
 use_mock: false
 use_sync_write: true

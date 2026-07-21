@@ -3,8 +3,11 @@
 Launch the LeKiwi robot control stack.
 
 The 'payload' argument selects which hardware is present alongside the base:
-  ""        — base drive + IMU only  [default: no payload]
+  "none"    — base drive + IMU only  [default: no payload]
   "pantilt" — base drive + IMU + pan-tilt servos
+
+Note: pass payload:=none from the CLI rather than payload:="" — ros2 launch's
+argument parser rejects an empty value after ':=' and does not strip shell quotes.
 """
 
 import yaml
@@ -20,6 +23,8 @@ from launch_ros.substitutions import FindPackageShare
 def launch_setup(context):
     """Build the control-stack nodes for the selected payload."""
     payload        = LaunchConfiguration('payload').perform(context)
+    if payload.lower() == 'none':
+        payload = ''
     pantilt_config = LaunchConfiguration('pantilt_config').perform(context)
     serial_port  = LaunchConfiguration('sts_serial_port').perform(context)
     use_mock     = LaunchConfiguration('use_mock').perform(context)
@@ -50,6 +55,7 @@ def launch_setup(context):
         f' right_motor_id:={_cfg["right_motor_id"]}'
         f' sts_max_velocity_steps:={_cfg["sts_max_velocity_steps"]}'
         f' proportional_acc_max:={_cfg["proportional_acc_max"]}'
+        f' imu_i2c_bus:={_cfg.get("imu_i2c_bus", 1)}'
     )
     if payload == 'pantilt':
         xacro_cmd += (
@@ -207,7 +213,7 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'payload',
             default_value='',
-            description='Hardware payload: "" for base only, "pantilt" for base + pan-tilt',
+            description='Hardware payload: "none" for base only, "pantilt" for base + pan-tilt',
         ),
         DeclareLaunchArgument(
             'pantilt_config',

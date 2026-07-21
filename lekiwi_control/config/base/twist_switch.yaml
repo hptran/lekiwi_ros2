@@ -8,9 +8,11 @@ twist_switch:
     input_topic_switched: /cmd_vel_smoothed
     input_topic_switched.stamped: true
 
-    # Output feeds collision_monitor (cmd_vel_in_topic in nav2.yaml), downstream of this
-    # switch rather than upstream, so it protects teleop too, not just Nav2 goals.
-    output_topic: /cmd_vel_presafety
+    # Normally feeds collision_monitor (cmd_vel_in_topic in nav2.yaml) on /cmd_vel_presafety,
+    # downstream of this switch so it protects teleop too, not just Nav2 goals. Pointed straight
+    # at /base_controller/cmd_vel here to run control standalone without the navigation stack;
+    # switch back to /cmd_vel_presafety once collision_monitor is running again.
+    output_topic: /base_controller/cmd_vel
     output_topic.stamped: true
 
     frame_id: base_link
