@@ -3,8 +3,12 @@
 Launch the LeKiwi robot system.
 
 The 'payload' argument selects which hardware payload is present:
-  ""        — base drive + IMU + navigation + laser [no pan-tilt, no OAK-D]
+  "none"    — base drive + IMU + navigation + laser [no pan-tilt, no OAK-D]
   "pantilt" — base + pan-tilt + OAK-D + navigation + laser [default]
+
+Note: pass payload:=none from the CLI rather than payload:="" — ros2 launch's
+argument parser rejects an empty value after ':=' and does not strip shell quotes,
+so "" ends up as a literal empty string that can't be supplied directly.
 """
 
 from launch import LaunchDescription
@@ -17,6 +21,8 @@ from launch_ros.substitutions import FindPackageShare
 def launch_setup(context):
     """Include control/navigation/laser (and oakd, if payload:=pantilt) with forwarded args."""
     payload             = LaunchConfiguration('payload').perform(context)
+    if payload.lower() == 'none':
+        payload = ''
     pantilt_config      = LaunchConfiguration('pantilt_config').perform(context)
     control_diagnostics = LaunchConfiguration('control_diagnostics').perform(context)
     control_mock        = LaunchConfiguration('control_mock').perform(context)
@@ -27,11 +33,11 @@ def launch_setup(context):
     octomap             = LaunchConfiguration('octomap').perform(context)
     nav_mode           = LaunchConfiguration('nav_mode').perform(context)
     use_sim_time        = LaunchConfiguration('use_sim_time').perform(context)
+    mapping_only        = LaunchConfiguration('mapping_only').perform(context)
 
     pkg_bringup = FindPackageShare('lekiwi_bringup').perform(context)
     pkg_control = FindPackageShare('lekiwi_control').perform(context)
     pkg_nav     = FindPackageShare('lekiwi_navigation').perform(context)
-    pkg_pantilt = FindPackageShare('pt_bringup').perform(context)
 
     def include(pkg, path, args=None):
         return IncludeLaunchDescription(
@@ -53,15 +59,17 @@ def launch_setup(context):
         'nav_mode':    nav_mode,
         'map_name':     map_name,
         'use_sim_time': use_sim_time,
+        'mapping_only': mapping_only,
     })
     laser = include(pkg_bringup, 'launch/laser.launch.py', {'payload': payload})
-    oakd = include(pkg_pantilt, 'launch/oakd.launch.py', {
-        'pointcloud': pointcloud,
-        'octomap':    octomap,
-    })
 
     actions = [control, nav, laser]
     if payload == 'pantilt':
+        pkg_pantilt = FindPackageShare('pt_bringup').perform(context)
+        oakd = include(pkg_pantilt, 'launch/oakd.launch.py', {
+            'pointcloud': pointcloud,
+            'octomap':    octomap,
+        })
         actions.append(oakd)
     return actions
 
@@ -72,7 +80,7 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'payload',
             default_value='pantilt',
-            description='Hardware payload: "" for base only, "pantilt" for base + pan-tilt',
+            description='Hardware payload: "none" for base only, "pantilt" for base + pan-tilt',
         ),
         DeclareLaunchArgument(
             'pantilt_config',
@@ -140,6 +148,16 @@ def generate_launch_description():
             default_value='false',
             description='Launch joy_node on the robot. Set true when the joystick is connected locally; '
                         'leave false when /joy is published from a remote device.',
+        ),
+        DeclareLaunchArgument(
+            'mapping_only',
+            default_value='false',
+            description=(
+                'true = skip the Nav2 autonomous-navigation stack (planner, controller, '
+                'BT, waypoint follower, costmap filters), keeping only collision_monitor '
+                'for teleop safety-stop. Use for manual joystick-driven mapping runs to '
+                'cut CPU load on embedded hardware.'
+            ),
         ),
     ]
 

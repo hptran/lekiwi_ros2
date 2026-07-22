@@ -40,6 +40,8 @@ Launch arguments:
     use_sim_time  true | false  (default: false)
     autostart     true | false  (default: true)
     log_level     info | debug | warn | error  (default: info)
+    mapping_only  true | false  (default: false) - skip the planning/BT/waypoint/
+                  costmap-filter stack; keep only collision_monitor for teleop safety
 
 Invoked from navigation.launch.py.
 """
@@ -63,6 +65,7 @@ def launch_setup(context, *args, **kwargs):
     """Build and return the Nav2 nodes, resolving map_name to filter mask paths."""
     pkg_nav = FindPackageShare('lekiwi_navigation').perform(context)
     map_name = LaunchConfiguration('map_name').perform(context)
+    mapping_only = LaunchConfiguration('mapping_only').perform(context).lower() in ('true', '1')
 
     params_file = LaunchConfiguration('params_file')
     use_sim_time = LaunchConfiguration('use_sim_time')
@@ -71,7 +74,11 @@ def launch_setup(context, *args, **kwargs):
 
     # bt_navigator must be last - it depends on the other servers being active. Costmap
     # filters get their own lifecycle managers below - see nav2_part2_plan.md, Feature 3.
-    lifecycle_nodes = [
+    # mapping_only:=true (manual joystick driving while building a map) skips the whole
+    # planning/BT/waypoint/costmap-filter stack - none of it is exercised without
+    # autonomous navigation - and keeps only collision_monitor for teleop safety-stop
+    # (it sits directly in the joystick cmd_vel path, see module docstring).
+    lifecycle_nodes = ['collision_monitor'] if mapping_only else [
         'controller_server',
         'planner_server',
         'behavior_server',
@@ -135,87 +142,12 @@ def launch_setup(context, *args, **kwargs):
         _tf.close()
         filter_enable_params = [ParameterFile(_tf.name)]
 
+    # ── Collision Monitor ─────────────────────────────────────────────────
+    # Topic wiring set via nav2.yaml's cmd_vel_in/out_topic - see nav2_part2_plan.md
+    # (Feature 1) for why this sits downstream of twist_switch_node. Kept even under
+    # mapping_only since it sits directly in the joystick cmd_vel path (safety-stop).
     load_nodes = [
         SetParameter('use_sim_time', use_sim_time),
-        # ── Controller Server ────────────────────────────────────────────
-        # Remaps output cmd_vel → cmd_vel_raw so velocity_smoother can pick
-        # it up without a circular dependency on cmd_vel_nav.
-        Node(
-            package='nav2_controller',
-            executable='controller_server',
-            output='screen',
-            parameters=[configured_params] + filter_enable_params,
-            arguments=['--ros-args', '--log-level', log_level],
-            remappings=remappings + [('cmd_vel', 'cmd_vel_raw')],
-        ),
-        # ── Planner Server ───────────────────────────────────────────────
-        Node(
-            package='nav2_planner',
-            executable='planner_server',
-            name='planner_server',
-            output='screen',
-            parameters=[configured_params] + filter_enable_params,
-            arguments=['--ros-args', '--log-level', log_level],
-            remappings=remappings,
-        ),
-        # ── Behavior Server ──────────────────────────────────────────────
-        # BackUp and Spin also publish cmd_vel; remap to cmd_vel_raw so
-        # recovery velocities go through the same smoother/safety path.
-        Node(
-            package='nav2_behaviors',
-            executable='behavior_server',
-            name='behavior_server',
-            output='screen',
-            parameters=[configured_params],
-            arguments=['--ros-args', '--log-level', log_level],
-            remappings=remappings + [('cmd_vel', 'cmd_vel_raw')],
-        ),
-        # ── BT Navigator ─────────────────────────────────────────────────
-        Node(
-            package='nav2_bt_navigator',
-            executable='bt_navigator',
-            name='bt_navigator',
-            output='screen',
-            parameters=[configured_params],
-            arguments=['--ros-args', '--log-level', log_level],
-            remappings=remappings,
-        ),
-        # ── Waypoint Follower ────────────────────────────────────────────
-        # See nav2_part2_plan.md, Feature 2.
-        Node(
-            package='nav2_waypoint_follower',
-            executable='waypoint_follower',
-            name='waypoint_follower',
-            output='screen',
-            parameters=[configured_params],
-            arguments=['--ros-args', '--log-level', log_level],
-            remappings=remappings,
-        ),
-        # ── Waypoint Recorder ────────────────────────────────────────────
-        # Not a lifecycle node - see waypoint_recorder_node.md.
-        Node(
-            package='lekiwi_navigation',
-            executable='waypoint_recorder_node',
-            name='waypoint_recorder_node',
-            output='log',
-            parameters=[
-                PathJoinSubstitution([pkg_nav, 'config', 'nav2', 'waypoint_recorder.yaml']),
-            ],
-            arguments=['--ros-args', '--log-level', log_level],
-        ),
-        # ── Velocity Smoother ────────────────────────────────────────────
-        Node(
-            package='nav2_velocity_smoother',
-            executable='velocity_smoother',
-            name='velocity_smoother',
-            output='screen',
-            parameters=[configured_params],
-            arguments=['--ros-args', '--log-level', log_level],
-            remappings=remappings + [('cmd_vel', 'cmd_vel_raw')],
-        ),
-        # ── Collision Monitor ────────────────────────────────────────────
-        # Topic wiring set via nav2.yaml's cmd_vel_in/out_topic - see nav2_part2_plan.md
-        # (Feature 1) for why this sits downstream of twist_switch_node.
         Node(
             package='nav2_collision_monitor',
             executable='collision_monitor',
@@ -237,45 +169,7 @@ def launch_setup(context, *args, **kwargs):
             ],
             arguments=['--ros-args', '--log-level', log_level],
         ),
-        # ── Costmap Filters (no-go + speed zones) ────────────────────────
-        # See nav2_part2_plan.md, Feature 3.
-        Node(
-            package='nav2_map_server',
-            executable='map_server',
-            name='keepout_filter_mask_server',
-            output='screen',
-            parameters=[{'yaml_filename': keepout_mask_path, 'topic_name': 'keepout_filter_mask'}],
-            arguments=['--ros-args', '--log-level', log_level],
-            remappings=remappings,
-        ),
-        Node(
-            package='nav2_map_server',
-            executable='costmap_filter_info_server',
-            name='keepout_costmap_filter_info_server',
-            output='screen',
-            parameters=[configured_params],
-            arguments=['--ros-args', '--log-level', log_level],
-            remappings=remappings,
-        ),
-        Node(
-            package='nav2_map_server',
-            executable='map_server',
-            name='speed_filter_mask_server',
-            output='screen',
-            parameters=[{'yaml_filename': speed_mask_path, 'topic_name': 'speed_filter_mask'}],
-            arguments=['--ros-args', '--log-level', log_level],
-            remappings=remappings,
-        ),
-        Node(
-            package='nav2_map_server',
-            executable='costmap_filter_info_server',
-            name='speed_costmap_filter_info_server',
-            output='screen',
-            parameters=[configured_params],
-            arguments=['--ros-args', '--log-level', log_level],
-            remappings=remappings,
-        ),
-        # ── Lifecycle Managers ───────────────────────────────────────────
+        # ── Lifecycle Manager (collision_monitor only under mapping_only) ─
         Node(
             package='nav2_lifecycle_manager',
             executable='lifecycle_manager',
@@ -288,29 +182,151 @@ def launch_setup(context, *args, **kwargs):
                 {'node_names': lifecycle_nodes},
             ],
         ),
-        Node(
-            package='nav2_lifecycle_manager',
-            executable='lifecycle_manager',
-            name='lifecycle_manager_keepout_zone',
-            output='screen',
-            arguments=['--ros-args', '--log-level', log_level],
-            parameters=[
-                {'autostart': autostart},
-                {'node_names': keepout_lifecycle_nodes},
-            ],
-        ),
-        Node(
-            package='nav2_lifecycle_manager',
-            executable='lifecycle_manager',
-            name='lifecycle_manager_speed_zone',
-            output='screen',
-            arguments=['--ros-args', '--log-level', log_level],
-            parameters=[
-                {'autostart': autostart},
-                {'node_names': speed_lifecycle_nodes},
-            ],
-        ),
     ]
+
+    # mapping_only:=true skips the whole autonomous-navigation planning/BT/waypoint
+    # stack and the keepout/speed costmap filters - none of it is exercised while
+    # manually driving with a joystick to build a map. See launch_setup docstring note
+    # by lifecycle_nodes above.
+    if not mapping_only:
+        load_nodes += [
+            # ── Controller Server ────────────────────────────────────────────
+            # Remaps output cmd_vel → cmd_vel_raw so velocity_smoother can pick
+            # it up without a circular dependency on cmd_vel_nav.
+            Node(
+                package='nav2_controller',
+                executable='controller_server',
+                output='screen',
+                parameters=[configured_params] + filter_enable_params,
+                arguments=['--ros-args', '--log-level', log_level],
+                remappings=remappings + [('cmd_vel', 'cmd_vel_raw')],
+            ),
+            # ── Planner Server ───────────────────────────────────────────────
+            Node(
+                package='nav2_planner',
+                executable='planner_server',
+                name='planner_server',
+                output='screen',
+                parameters=[configured_params] + filter_enable_params,
+                arguments=['--ros-args', '--log-level', log_level],
+                remappings=remappings,
+            ),
+            # ── Behavior Server ──────────────────────────────────────────────
+            # BackUp and Spin also publish cmd_vel; remap to cmd_vel_raw so
+            # recovery velocities go through the same smoother/safety path.
+            Node(
+                package='nav2_behaviors',
+                executable='behavior_server',
+                name='behavior_server',
+                output='screen',
+                parameters=[configured_params],
+                arguments=['--ros-args', '--log-level', log_level],
+                remappings=remappings + [('cmd_vel', 'cmd_vel_raw')],
+            ),
+            # ── BT Navigator ─────────────────────────────────────────────────
+            Node(
+                package='nav2_bt_navigator',
+                executable='bt_navigator',
+                name='bt_navigator',
+                output='screen',
+                parameters=[configured_params],
+                arguments=['--ros-args', '--log-level', log_level],
+                remappings=remappings,
+            ),
+            # ── Waypoint Follower ────────────────────────────────────────────
+            # See nav2_part2_plan.md, Feature 2.
+            Node(
+                package='nav2_waypoint_follower',
+                executable='waypoint_follower',
+                name='waypoint_follower',
+                output='screen',
+                parameters=[configured_params],
+                arguments=['--ros-args', '--log-level', log_level],
+                remappings=remappings,
+            ),
+            # ── Waypoint Recorder ────────────────────────────────────────────
+            # Not a lifecycle node - see waypoint_recorder_node.md.
+            Node(
+                package='lekiwi_navigation',
+                executable='waypoint_recorder_node',
+                name='waypoint_recorder_node',
+                output='log',
+                parameters=[
+                    PathJoinSubstitution([pkg_nav, 'config', 'nav2', 'waypoint_recorder.yaml']),
+                ],
+                arguments=['--ros-args', '--log-level', log_level],
+            ),
+            # ── Velocity Smoother ────────────────────────────────────────────
+            Node(
+                package='nav2_velocity_smoother',
+                executable='velocity_smoother',
+                name='velocity_smoother',
+                output='screen',
+                parameters=[configured_params],
+                arguments=['--ros-args', '--log-level', log_level],
+                remappings=remappings + [('cmd_vel', 'cmd_vel_raw')],
+            ),
+            # ── Costmap Filters (no-go + speed zones) ────────────────────────
+            # See nav2_part2_plan.md, Feature 3.
+            Node(
+                package='nav2_map_server',
+                executable='map_server',
+                name='keepout_filter_mask_server',
+                output='screen',
+                parameters=[{'yaml_filename': keepout_mask_path, 'topic_name': 'keepout_filter_mask'}],
+                arguments=['--ros-args', '--log-level', log_level],
+                remappings=remappings,
+            ),
+            Node(
+                package='nav2_map_server',
+                executable='costmap_filter_info_server',
+                name='keepout_costmap_filter_info_server',
+                output='screen',
+                parameters=[configured_params],
+                arguments=['--ros-args', '--log-level', log_level],
+                remappings=remappings,
+            ),
+            Node(
+                package='nav2_map_server',
+                executable='map_server',
+                name='speed_filter_mask_server',
+                output='screen',
+                parameters=[{'yaml_filename': speed_mask_path, 'topic_name': 'speed_filter_mask'}],
+                arguments=['--ros-args', '--log-level', log_level],
+                remappings=remappings,
+            ),
+            Node(
+                package='nav2_map_server',
+                executable='costmap_filter_info_server',
+                name='speed_costmap_filter_info_server',
+                output='screen',
+                parameters=[configured_params],
+                arguments=['--ros-args', '--log-level', log_level],
+                remappings=remappings,
+            ),
+            Node(
+                package='nav2_lifecycle_manager',
+                executable='lifecycle_manager',
+                name='lifecycle_manager_keepout_zone',
+                output='screen',
+                arguments=['--ros-args', '--log-level', log_level],
+                parameters=[
+                    {'autostart': autostart},
+                    {'node_names': keepout_lifecycle_nodes},
+                ],
+            ),
+            Node(
+                package='nav2_lifecycle_manager',
+                executable='lifecycle_manager',
+                name='lifecycle_manager_speed_zone',
+                output='screen',
+                arguments=['--ros-args', '--log-level', log_level],
+                parameters=[
+                    {'autostart': autostart},
+                    {'node_names': speed_lifecycle_nodes},
+                ],
+            ),
+        ]
 
     return log_messages + [GroupAction(actions=load_nodes)]
 
@@ -352,6 +368,17 @@ def generate_launch_description():
             'log_level',
             default_value='info',
             description='Log level for all Nav2 nodes (info | debug | warn | error).',
+        ),
+        DeclareLaunchArgument(
+            'mapping_only',
+            default_value='false',
+            description=(
+                'true = skip the autonomous-navigation stack (controller_server, '
+                'planner_server, behavior_server, bt_navigator, waypoint_follower, '
+                'velocity_smoother, keepout/speed costmap filters). Keeps only '
+                'collision_monitor (joystick safety-stop) and collision_toggle_node. '
+                'Use for manual joystick-driven mapping runs.'
+            ),
         ),
         OpaqueFunction(function=launch_setup),
     ])

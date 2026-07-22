@@ -59,6 +59,7 @@ def generate_launch_description():
         launch_arguments={
             'map_name':     LaunchConfiguration('map_name'),
             'use_sim_time': LaunchConfiguration('use_sim_time'),
+            'mapping_only': LaunchConfiguration('mapping_only'),
         }.items(),
     )
 
@@ -98,6 +99,15 @@ def generate_launch_description():
             'use_sim_time',
             default_value='false',
             description='Use /clock from a simulator instead of system time.',
+        ),
+        DeclareLaunchArgument(
+            'mapping_only',
+            default_value='false',
+            description=(
+                'true = skip the Nav2 autonomous-navigation stack (planner, controller, '
+                'BT, waypoint follower, costmap filters), keeping only collision_monitor '
+                'for teleop safety-stop. Use for manual joystick-driven mapping runs.'
+            ),
         ),
         ekf,
         slam,
