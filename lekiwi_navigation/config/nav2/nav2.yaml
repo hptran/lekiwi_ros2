@@ -328,9 +328,9 @@ collision_monitor:
     stop_pub_timeout: 1.0
     polygons: ["FootprintApproach"]
     FootprintApproach:
-      type: "polygon"
+      type: "circle"
+      radius: 0.132239  # m - base_controller's robot_radius; must stay in sync with control.yaml
       action_type: "approach"
-      footprint_topic: "local_costmap/published_footprint"
       time_before_collision: 0.8
       simulation_time_step: 0.1
       min_points: 10
