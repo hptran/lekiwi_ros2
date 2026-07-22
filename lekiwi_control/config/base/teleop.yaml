@@ -55,7 +55,7 @@ joy_teleop:
       service_name: /reset_waypoints
       service_request:
         data: true
-      buttons: [11]  # settings
+      buttons: [7]  # settings
 
     # map_saver_node's service.
     save_map:
@@ -64,7 +64,7 @@ joy_teleop:
       service_name: /save_map
       service_request:
         data: true
-      buttons: [4]  # screenshot
+      buttons: [6]  # screenshot
 
 # bool_toggle_node also reads this file (see control.launch.py).
 bool_toggle_node:
