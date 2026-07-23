@@ -334,6 +334,7 @@ collision_monitor:
       time_before_collision: 0.8
       simulation_time_step: 0.1
       min_points: 10
+      max_points: 100
       visualize: true
       enabled: true
     observation_sources: ["scan"]

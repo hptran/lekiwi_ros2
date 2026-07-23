@@ -21,6 +21,7 @@ Nodes launched (in lifecycle order):
     bt_navigator                        Behavior Tree orchestrator (started last)
     keepout/speed_filter_mask_server    no-go/speed zone masks, see nav2_part2_plan.md
     keepout/speed_costmap_filter_info_server  Feature 3 (each has its own lifecycle manager)
+                                        (disabled while ENABLE_COSTMAP_FILTERS = False)
 
 Topic wiring (no namespace):
     controller_server  cmd_vel   → cmd_vel_raw      (MPPI output)
@@ -59,6 +60,11 @@ from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node, SetParameter
 from launch_ros.descriptions import ParameterFile
 from launch_ros.substitutions import FindPackageShare
+
+# CPU-constrained deployments: keepout/speed costmap filters (map_server x2 +
+# costmap_filter_info_server x2 + their 2 lifecycle managers) are skipped entirely
+# when False. Flip back to True to re-enable - see nav2_part2_plan.md, Feature 3.
+ENABLE_COSTMAP_FILTERS = False
 
 
 def launch_setup(context, *args, **kwargs):
@@ -105,7 +111,7 @@ def launch_setup(context, *args, **kwargs):
     # yaml_filename must be a real, existing path or '' - see nav2_part2_plan.md,
     # Feature 3 ("Bringup safety").
     log_messages = []
-    if map_name:
+    if ENABLE_COSTMAP_FILTERS and map_name:
         filters_dir = os.path.join(_pkg_src, 'maps', map_name, 'filters')
         keepout_yaml = os.path.join(filters_dir, 'keepout_mask.yaml')
         speed_yaml = os.path.join(filters_dir, 'speed_mask.yaml')
@@ -127,7 +133,7 @@ def launch_setup(context, *args, **kwargs):
     # overlay. The plugins default to enabled: false in nav2.yaml so no override is
     # needed (and no separate file is needed) when running without a map.
     filter_enable_params = []
-    if keepout_mask_path:
+    if ENABLE_COSTMAP_FILTERS and keepout_mask_path:
         _filter_dict = {
             'local_costmap': {'local_costmap': {'ros__parameters': {
                 'keepout_filter': {'enabled': True},
@@ -180,6 +186,11 @@ def launch_setup(context, *args, **kwargs):
                 configured_params,
                 {'autostart': autostart},
                 {'node_names': lifecycle_nodes},
+                # Default bond_timeout (4.0s) is too tight when the whole stack (SLAM + Nav2 +
+                # EKF + control) launches concurrently on this hardware - managed nodes have been
+                # observed missing their heartbeat for several seconds under that startup load,
+                # which otherwise trips a false "server is down" reset.
+                {'bond_timeout': 15.0},
             ],
         ),
     ]
@@ -189,7 +200,7 @@ def launch_setup(context, *args, **kwargs):
     # manually driving with a joystick to build a map. See launch_setup docstring note
     # by lifecycle_nodes above.
     if not mapping_only:
-        load_nodes += [
+            load_nodes += [
             # ── Controller Server ────────────────────────────────────────────
             # Remaps output cmd_vel → cmd_vel_raw so velocity_smoother can pick
             # it up without a circular dependency on cmd_vel_nav.
@@ -266,67 +277,75 @@ def launch_setup(context, *args, **kwargs):
                 arguments=['--ros-args', '--log-level', log_level],
                 remappings=remappings + [('cmd_vel', 'cmd_vel_raw')],
             ),
-            # ── Costmap Filters (no-go + speed zones) ────────────────────────
-            # See nav2_part2_plan.md, Feature 3.
-            Node(
-                package='nav2_map_server',
-                executable='map_server',
-                name='keepout_filter_mask_server',
-                output='screen',
-                parameters=[{'yaml_filename': keepout_mask_path, 'topic_name': 'keepout_filter_mask'}],
-                arguments=['--ros-args', '--log-level', log_level],
-                remappings=remappings,
-            ),
-            Node(
-                package='nav2_map_server',
-                executable='costmap_filter_info_server',
-                name='keepout_costmap_filter_info_server',
-                output='screen',
-                parameters=[configured_params],
-                arguments=['--ros-args', '--log-level', log_level],
-                remappings=remappings,
-            ),
-            Node(
-                package='nav2_map_server',
-                executable='map_server',
-                name='speed_filter_mask_server',
-                output='screen',
-                parameters=[{'yaml_filename': speed_mask_path, 'topic_name': 'speed_filter_mask'}],
-                arguments=['--ros-args', '--log-level', log_level],
-                remappings=remappings,
-            ),
-            Node(
-                package='nav2_map_server',
-                executable='costmap_filter_info_server',
-                name='speed_costmap_filter_info_server',
-                output='screen',
-                parameters=[configured_params],
-                arguments=['--ros-args', '--log-level', log_level],
-                remappings=remappings,
-            ),
-            Node(
-                package='nav2_lifecycle_manager',
-                executable='lifecycle_manager',
-                name='lifecycle_manager_keepout_zone',
-                output='screen',
-                arguments=['--ros-args', '--log-level', log_level],
-                parameters=[
-                    {'autostart': autostart},
-                    {'node_names': keepout_lifecycle_nodes},
-                ],
-            ),
-            Node(
-                package='nav2_lifecycle_manager',
-                executable='lifecycle_manager',
-                name='lifecycle_manager_speed_zone',
-                output='screen',
-                arguments=['--ros-args', '--log-level', log_level],
-                parameters=[
-                    {'autostart': autostart},
-                    {'node_names': speed_lifecycle_nodes},
-                ],
-            ),
         ]
+
+            # ── Costmap Filters (no-go + speed zones) ────────────────────────
+            # See nav2_part2_plan.md, Feature 3. Skipped when ENABLE_COSTMAP_FILTERS
+            # is False (CPU-constrained deployments) - saves 4 nodes + 2 lifecycle
+            # managers that would otherwise idle even with the plugins disabled.
+            if ENABLE_COSTMAP_FILTERS:
+                load_nodes += [
+                    Node(
+                        package='nav2_map_server',
+                        executable='map_server',
+                        name='keepout_filter_mask_server',
+                        output='screen',
+                        parameters=[{'yaml_filename': keepout_mask_path, 'topic_name': 'keepout_filter_mask'}],
+                        arguments=['--ros-args', '--log-level', log_level],
+                        remappings=remappings,
+                    ),
+                    Node(
+                        package='nav2_map_server',
+                        executable='costmap_filter_info_server',
+                        name='keepout_costmap_filter_info_server',
+                        output='screen',
+                        parameters=[configured_params],
+                        arguments=['--ros-args', '--log-level', log_level],
+                        remappings=remappings,
+                    ),
+                    Node(
+                        package='nav2_map_server',
+                        executable='map_server',
+                        name='speed_filter_mask_server',
+                        output='screen',
+                        parameters=[{'yaml_filename': speed_mask_path, 'topic_name': 'speed_filter_mask'}],
+                        arguments=['--ros-args', '--log-level', log_level],
+                        remappings=remappings,
+                    ),
+                    Node(
+                        package='nav2_map_server',
+                        executable='costmap_filter_info_server',
+                        name='speed_costmap_filter_info_server',
+                        output='screen',
+                        parameters=[configured_params],
+                        arguments=['--ros-args', '--log-level', log_level],
+                        remappings=remappings,
+                    ),
+                    Node(
+                        package='nav2_lifecycle_manager',
+                        executable='lifecycle_manager',
+                        name='lifecycle_manager_keepout_zone',
+                        output='screen',
+                        arguments=['--ros-args', '--log-level', log_level],
+                        parameters=[
+                            {'autostart': autostart},
+                            {'node_names': keepout_lifecycle_nodes},
+                            {'bond_timeout': 15.0},
+                        ],
+                    ),
+                    Node(
+                        package='nav2_lifecycle_manager',
+                        executable='lifecycle_manager',
+                        name='lifecycle_manager_speed_zone',
+                        output='screen',
+                        arguments=['--ros-args', '--log-level', log_level],
+                        parameters=[
+                            {'autostart': autostart},
+                            {'node_names': speed_lifecycle_nodes},
+                            {'bond_timeout': 15.0},
+                        ],
+                    ),
+                ]
 
     return log_messages + [GroupAction(actions=load_nodes)]
 

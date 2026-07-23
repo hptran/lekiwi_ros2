@@ -109,6 +109,7 @@ def launch_setup(context, *args, **kwargs):
                     'use_sim_time': use_sim_time,
                     'autostart': True,
                     'node_names': ['slam_toolbox'],
+                    'bond_timeout': 15.0,
                 }],
             ),
         ]
@@ -183,6 +184,7 @@ def launch_setup(context, *args, **kwargs):
                     'use_sim_time': use_sim_time,
                     'autostart': True,
                     'node_names': ['map_server', 'amcl'],
+                    'bond_timeout': 15.0,
                 }],
             ),
         ]

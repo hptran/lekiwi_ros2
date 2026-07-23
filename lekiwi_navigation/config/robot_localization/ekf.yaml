@@ -2,7 +2,12 @@
 ekf_node:
   ros__parameters:
     # Filter settings
-    frequency: 50.0      # Hz
+    # 20Hz (not the robot_localization default 50Hz) - this board can't sustain 50Hz once the
+    # full SLAM + Nav2 + control stack is running concurrently; ekf_node was missing its update
+    # deadline ("Failed to meet update rate! Took 0.03s") under that load, same as
+    # controller_manager did before its update_rate was lowered (see lekiwi_control/launch/
+    # control.launch.py).
+    frequency: 10.0      # Hz
     sensor_timeout: 0.1  # s
     two_d_mode: true
 

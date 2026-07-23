@@ -2,7 +2,9 @@
 ekf_node:
   ros__parameters:
     # Filter settings
-    frequency: 50.0      # Hz
+    # 20Hz (not 50Hz) - see ekf.yaml comment: this board can't sustain 50Hz once the full
+    # SLAM + Nav2 + control stack is running concurrently.
+    frequency: 10.0      # Hz
     sensor_timeout: 0.1  # s
     two_d_mode: false
 

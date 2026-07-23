@@ -142,26 +142,32 @@ def launch_setup(context):
         ],
     )
 
+    # Spawners' default --controller-manager-timeout is 10s. Under the full lekiwi.launch.py
+    # (Nav2 stack starting concurrently), controller_manager can take longer than that to come
+    # up while competing for CPU, so the spawner gives up and the controller never loads. Give
+    # it more headroom here; mapping_only launches have less concurrent load and aren't affected.
+    spawner_timeout = ['--controller-manager-timeout', '30']
+
     joint_state_broadcaster_spawner = TimerAction(
         period=2.0,
         actions=[Node(
             package='controller_manager',
             executable='spawner',
-            arguments=['joint_state_broadcaster', '-c', '/controller_manager'],
+            arguments=['joint_state_broadcaster', '-c', '/controller_manager', *spawner_timeout],
             output='both',
         )],
     )
 
     extra_spawner_nodes = [
         Node(package='controller_manager', executable='spawner',
-             arguments=['base_controller', '-c', '/controller_manager'], output='both'),
+             arguments=['base_controller', '-c', '/controller_manager', *spawner_timeout], output='both'),
         Node(package='controller_manager', executable='spawner',
-             arguments=['imu_sensor_broadcaster', '-c', '/controller_manager'], output='both'),
+             arguments=['imu_sensor_broadcaster', '-c', '/controller_manager', *spawner_timeout], output='both'),
     ]
     if payload == 'pantilt':
         extra_spawner_nodes.append(
             Node(package='controller_manager', executable='spawner',
-                 arguments=['pantilt_controller', '-c', '/controller_manager'], output='both'),
+                 arguments=['pantilt_controller', '-c', '/controller_manager', *spawner_timeout], output='both'),
         )
     extra_spawners = TimerAction(period=2.5, actions=extra_spawner_nodes)
 

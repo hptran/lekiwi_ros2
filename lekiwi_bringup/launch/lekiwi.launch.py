@@ -12,7 +12,7 @@ so "" ends up as a literal empty string that can't be supplied directly.
 """
 
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction, TimerAction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.substitutions import FindPackageShare
@@ -63,7 +63,16 @@ def launch_setup(context):
     })
     laser = include(pkg_bringup, 'launch/laser.launch.py', {'payload': payload})
 
-    actions = [control, nav, laser]
+    # nav brings up the whole Nav2 + slam_toolbox stack at once (a dozen+ nodes). Launching it
+    # simultaneously with control.launch.py's controller_manager/spawners caused the control
+    # stack's services to become unreachable long enough for the spawners to time out, even with
+    # controller_manager's own RT loop no longer overrunning (see lekiwi_control/launch/
+    # control.launch.py's spawner_timeout comment) - a startup burst of that many nodes/services
+    # at once appears to overwhelm the graph regardless. Giving control a head start avoids the
+    # overlap.
+    nav_delayed = TimerAction(period=8.0, actions=[nav])
+
+    actions = [control, nav_delayed, laser]
     if payload == 'pantilt':
         pkg_pantilt = FindPackageShare('pt_bringup').perform(context)
         oakd = include(pkg_pantilt, 'launch/oakd.launch.py', {
